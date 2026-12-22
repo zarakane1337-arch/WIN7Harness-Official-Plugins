@@ -1,10 +1,12 @@
 // Command submissioncheck 校验 registry/submissions 下的插件提交。
 //
 // 约定：每个提交位于 registry/submissions/<id>/<version>/，目录内恰好一个插件 ZIP。
+// -reviews 指定审核记录目录（<id>/<version>.json）时，同时校验提交与审核记录一致。
 // 输出人类可读摘要；-json 可另存机器可读报告，供插件市场控制台消费。
 package main
 
 import (
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -28,6 +30,7 @@ type Report struct {
 	OK            bool         `json:"ok"`
 	IndexChecked  bool         `json:"index_checked"`
 	IndexKeyID    string       `json:"index_key_id,omitempty"`
+	ReviewsDir    string       `json:"reviews_dir,omitempty"`
 	Submissions   []Submission `json:"submissions"`
 }
 
@@ -51,16 +54,24 @@ type Submission struct {
 	PubkeyFingerprint string   `json:"pubkey_fingerprint,omitempty"`
 	PublisherChanged  bool     `json:"publisher_changed,omitempty"`
 	AlreadyPublished  bool     `json:"already_published,omitempty"`
+	ReviewFound       bool     `json:"review_found,omitempty"`
+	ReviewDecision    string   `json:"review_decision,omitempty"`
 }
 
 func main() {
 	subsDir := flag.String("submissions", "registry/submissions", "插件提交根目录")
 	indexPath := flag.String("index", "registry/index.json", "已上架索引")
 	keysPath := flag.String("keys", "", "可信索引公钥文件（key_id=BASE64，每行一个）；提供时校验索引签名")
+	reviewsDir := flag.String("reviews", "", "审核记录目录（<id>/<version>.json）；提供时校验提交与审核记录一致")
 	jsonOut := flag.String("json", "", "机器可读报告输出路径")
 	flag.Parse()
 
-	rep, err := check(*subsDir, *indexPath, *keysPath)
+	rep, err := checkWithOptions(checkOptions{
+		subsDir:    *subsDir,
+		indexPath:  *indexPath,
+		keysPath:   *keysPath,
+		reviewsDir: *reviewsDir,
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "提交校验失败：%v\n", err)
 		os.Exit(2)
@@ -82,20 +93,42 @@ func main() {
 	}
 }
 
+type checkOptions struct {
+	subsDir    string
+	indexPath  string
+	keysPath   string
+	reviewsDir string
+}
+
 func check(subsDir, indexPath, keysPath string) (*Report, error) {
+	return checkWithOptions(checkOptions{subsDir: subsDir, indexPath: indexPath, keysPath: keysPath})
+}
+
+func checkWithOptions(opts checkOptions) (*Report, error) {
 	rep := &Report{
 		SchemaVersion: reportSchemaVersion,
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
 		OK:            true,
 		Submissions:   []Submission{},
 	}
+	reviewsDir := strings.TrimSpace(opts.reviewsDir)
+	if reviewsDir != "" {
+		info, err := os.Stat(reviewsDir)
+		if err != nil {
+			return nil, fmt.Errorf("审核记录目录不可用：%w", err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("审核记录路径不是目录：%s", reviewsDir)
+		}
+		rep.ReviewsDir = filepath.ToSlash(reviewsDir)
+	}
 
-	idx, err := loadIndex(indexPath, keysPath, rep)
+	idx, err := loadIndex(opts.indexPath, opts.keysPath, rep)
 	if err != nil {
 		return nil, err
 	}
 
-	entries, err := os.ReadDir(subsDir)
+	entries, err := os.ReadDir(opts.subsDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return rep, nil
 	}
@@ -108,7 +141,7 @@ func check(subsDir, indexPath, keysPath string) (*Report, error) {
 		if !idEntry.IsDir() || strings.HasPrefix(idEntry.Name(), ".") {
 			continue
 		}
-		idDir := filepath.Join(subsDir, idEntry.Name())
+		idDir := filepath.Join(opts.subsDir, idEntry.Name())
 		versionEntries, err := os.ReadDir(idDir)
 		if err != nil {
 			return nil, err
@@ -118,7 +151,7 @@ func check(subsDir, indexPath, keysPath string) (*Report, error) {
 				continue
 			}
 			dir := filepath.Join(idDir, vEntry.Name())
-			sub := checkOne(dir, idEntry.Name(), vEntry.Name(), idx)
+			sub := checkOne(dir, idEntry.Name(), vEntry.Name(), idx, reviewsDir)
 			if sub.ID != "" && sub.Version != "" {
 				key := sub.ID + "@" + sub.Version
 				if prev, dup := seen[key]; dup {
@@ -202,7 +235,7 @@ func loadKeys(path string) (map[string]string, error) {
 	return keys, nil
 }
 
-func checkOne(dir, dirID, dirVersion string, idx *plugin.Index) Submission {
+func checkOne(dir, dirID, dirVersion string, idx *plugin.Index, reviewsDir string) Submission {
 	sub := Submission{Dir: filepath.ToSlash(dir)}
 	zips, err := filepath.Glob(filepath.Join(dir, "*.zip"))
 	if err != nil {
@@ -244,6 +277,9 @@ func checkOne(dir, dirID, dirVersion string, idx *plugin.Index) Submission {
 	if idx != nil {
 		checkAgainstIndex(&sub, info, idx)
 	}
+	if reviewsDir != "" {
+		checkReviewRecord(&sub, info, reviewsDir)
+	}
 	return sub
 }
 
@@ -277,6 +313,66 @@ func checkAgainstIndex(sub *Submission, info *plugin.ArchiveInfo, idx *plugin.In
 	}
 }
 
+// safeReviewFileSegment 判断清单字段能否安全用作审核记录路径段：
+// 不允许路径分隔符、"." 或 ".."（清单的 version 校验允许任意后缀，不能直接拼进路径）。
+func safeReviewFileSegment(s string) bool {
+	if s == "" || strings.ContainsAny(s, `/\`) || s == "." || s == ".." {
+		return false
+	}
+	return !strings.Contains(s, "..")
+}
+
+// checkReviewRecord 匹配 reviews/<id>/<version>.json 并校验审核记录与提交工件一致。
+// 审核发生在提交之后，记录缺失仅提示（warning）；记录存在但无效、未获批准或与包不一致则报错。
+func checkReviewRecord(sub *Submission, info *plugin.ArchiveInfo, reviewsDir string) {
+	m := info.Manifest
+	if !safeReviewFileSegment(m.ID) || !safeReviewFileSegment(m.Version) {
+		sub.Errors = append(sub.Errors, fmt.Sprintf("清单 id/version 含路径分隔符或 ..，无法匹配审核记录（id=%q, version=%q）", m.ID, m.Version))
+		return
+	}
+	p := filepath.Join(reviewsDir, m.ID, m.Version+".json")
+	display := filepath.ToSlash(p)
+	raw, err := plugin.ReadReviewFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		sub.Warnings = append(sub.Warnings, fmt.Sprintf("尚无审核记录 %s（审核发生在提交之后）", display))
+		return
+	}
+	if err != nil {
+		sub.Errors = append(sub.Errors, fmt.Sprintf("读取审核记录 %s 失败：%v", display, err))
+		return
+	}
+	rec, err := plugin.ParseReview(raw)
+	if err != nil {
+		sub.Errors = append(sub.Errors, fmt.Sprintf("审核记录 %s 无效：%v", display, err))
+		return
+	}
+	sub.ReviewFound = true
+	sub.ReviewDecision = rec.Decision
+	if rec.ID != m.ID {
+		sub.Errors = append(sub.Errors, fmt.Sprintf("审核记录 %s 的 id %q 与提交 %q 不一致", display, rec.ID, m.ID))
+	}
+	if rec.Version != m.Version {
+		sub.Errors = append(sub.Errors, fmt.Sprintf("审核记录 %s 的 version %q 与提交 %q 不一致", display, rec.Version, m.Version))
+	}
+	if !strings.EqualFold(rec.SHA256, info.SHA256) {
+		sub.Errors = append(sub.Errors, fmt.Sprintf("审核记录 %s 的 sha256 与提交包不一致（审核后换包？记录 %s，实际 %s）", display, rec.SHA256, info.SHA256))
+	}
+	if info.Verified {
+		want, werr := base64.StdEncoding.DecodeString(rec.AuthorPubkey)
+		if werr != nil || len(want) != ed25519.PublicKeySize {
+			sub.Errors = append(sub.Errors, fmt.Sprintf("审核记录 %s 的 author_pubkey 格式非法", display))
+		} else if plugin.PublicKeyFingerprint(want) != info.PubkeyFingerprint {
+			sub.Errors = append(sub.Errors, fmt.Sprintf("审核记录 %s 的 author_pubkey 与提交包作者签名公钥不一致（记录指纹 %s，包 %s）", display, plugin.PublicKeyFingerprint(want), info.PubkeyFingerprint))
+		}
+	}
+	if rec.Decision != plugin.ReviewDecisionApproved {
+		sub.Errors = append(sub.Errors, fmt.Sprintf("审核记录 %s 的 decision=%s：该版本未获批准，不能上架", display, rec.Decision))
+	}
+	if rec.Yanked {
+		sub.Warnings = append(sub.Warnings, fmt.Sprintf("审核记录 %s 已标记 yanked", display))
+	}
+}
+
 func finalize(sub *Submission) {
 	switch {
 	case len(sub.Errors) > 0:
@@ -290,6 +386,9 @@ func finalize(sub *Submission) {
 
 func printReport(rep *Report) {
 	fmt.Printf("提交校验：%d 个提交\n", len(rep.Submissions))
+	if rep.ReviewsDir != "" {
+		fmt.Printf("审核记录目录：%s\n", rep.ReviewsDir)
+	}
 	if rep.IndexChecked {
 		fmt.Printf("索引验签：通过（key_id=%s）\n", rep.IndexKeyID)
 	}
