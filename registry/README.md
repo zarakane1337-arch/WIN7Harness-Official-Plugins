@@ -13,6 +13,8 @@ registry/
 │  ├─ index.keys              # official=BASE64，供 plugincheck 使用（提交）
 │  ├─ example-author.pub      # 示例插件作者公钥（提交）
 │  └─ official-author.pub     # 官方插件作者公钥（提交）
+├─ reviews/                   # 审核记录（<id>/<version>.json，见 reviews/README.md）
+├─ submissions/               # 社区插件提交队列（<id>/<version>/<zip>，见 submissions/README.md）
 └─ plugins/
    ├─ example-echo-1.0.0.zip  # 示例插件包（提交；含 amd64+386 双架构和 run.cmd）
    ├─ pdf-tools-0.2.0.zip     # 官方 PDF 工具插件
@@ -120,6 +122,12 @@ go run ./cmd/registryadmin list
 
 `add` 会从 ZIP 读取清单与作者签名，校验作者签名，计算整包 SHA256/size，再写 `index.json` 和 `index.sig.json`。`-key-id` 默认 `official`；使用官方 key_id 时会校验私钥指纹与内置公钥一致。
 
+社区插件发布必须带 `-review registry/reviews/<id>/<version>.json`：写索引前复核审核记录为 `decision=approved` 且未 `yanked`，记录 `sha256` 与 ZIP 实际哈希一致、`author_pubkey` 与包内作者签名公钥一致，任一不符拒绝写入索引（防审核后换包）。官方插件从 `plugins/` 源码构建发布时沿用不带 `-review` 的现有流程。
+
+## 审核记录（reviews/）
+
+`reviews/<id>/<version>.json` 留档每个社区插件版本的审核结论（`approved` / `rejected`），绑定 ZIP `sha256` 与作者公钥 `author_pubkey`；审核通过后由维护者写入，并与 ZIP 归位到 `plugins/`、索引更新同 PR 提交。目录约定、字段约束与写入时机见 [reviews/README.md](reviews/README.md)，安全设计见 [docs/marketplace-security-design.md](../docs/marketplace-security-design.md)。
+
 ## Registry 服务（MVP）
 
 `cmd/registryserve` 提供上传/审核/审计的最小后端；它不持有索引私钥。
@@ -139,7 +147,7 @@ go run ./cmd/registryserve `
 - 审核：`POST /api/v1/submissions/{id}/review`，JSON `{"decision":"approve","reason":"..."}`
 - 审计：`GET /api/v1/audit`
 - SLA 队列/指标：`GET /api/v1/queue`、`GET /api/v1/metrics`（配置 `-review-sla 168h`）
-- 审核通过只把包放进 `plugins/` 并写 `pending.json`；之后用 `registryadmin add` 更新并签名索引。
+- 审核通过只把包放进 `plugins/` 并写 `pending.json`；之后由维护者写入审核记录（`registry/reviews/<id>/<version>.json`）并用 `registryadmin add -review` 更新并签名索引。
 - GitHub OAuth 需配置 `-github-client-id` / `-github-client-secret` / `-base-url`，或设置 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`（推荐，避免密钥进命令行历史）；当前 MVP 也支持 Bearer token 做本地与自动化。
 - 已带每 IP 限流、上传大小限制、可配置扫描钩子（`-scanner-exe` / `-scanner-args`）和备份/恢复：
 
@@ -171,6 +179,7 @@ go run ./cmd/registryserve `
 
 - 官方索引私钥是插件市场的信任根：泄露后可签发恶意索引。必须离线备份，最好放 CI secret 或硬件密钥库。
 - `registry/trust/index.pub` 与 `pkg/plugin/index.go` 的 `OfficialIndexPubkey` 必须完全一致；`go test ./pkg/plugin -run TestOfficial` 会检查。
+- `plugincheck` 的 `-keys`/`-key` 不能用不同值覆盖内置 `official` 公钥：`official` 只接受与 `pkg/plugin.OfficialIndexPubkey` 相同的值，其余 `key_id` 照旧。
 - 轮换索引密钥需要发布新版客户端内置新公钥；旧客户端无法验证新索引，这是 Ed25519 信任根的预期行为。
 - 作者私钥泄漏只影响该插件发布者，轮换后同 ID 升级会要求用户显式确认发布者变更。
 

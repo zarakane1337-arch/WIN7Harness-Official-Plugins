@@ -497,7 +497,7 @@ func main() {
 | 索引校验工具/示例插件 | ✅ 已实现（plugincheck/pluginsign/示例/作者文档） | SPEC-013 |
 | Win7 amd64/386 实机验证 | ✅ 已完成（Win7 SP1 x64 VM，双架构自检/UI/生命周期/断网/真实模型/评测通过） | SPEC-014 |
 | CLI 插件管理 | ✅ 已实现（`pluginctl list/install/enable/disable/uninstall/rollback/check`；主程序 `plugin` 子命令） | Q6 |
-| 插件提交校验 | ✅ 已实现（`cmd/submissioncheck`：`registry/submissions/` 目录约定、只读 ZIP 校验、签名/指纹、重复与发布者变更检查、JSON 报告；CI 已接入） | Q6 |
+| 插件提交校验 | ✅ 已实现（`cmd/submissioncheck`：`registry/submissions/` 目录约定、只读 ZIP 校验、签名/指纹、重复与发布者变更检查、`-reviews` 审核记录校验、JSON 报告；CI 已接入） | Q6 |
 | WASM 沙箱 runtime | 已实现（WASM MCP、显式能力、能力/写入/函数调用预算、`mcp.args`/`mcp.env`、写前备份接入 `/undo`；见 SPEC-031） | ADR-014 / ADR-016 |
 
 验证命令：
