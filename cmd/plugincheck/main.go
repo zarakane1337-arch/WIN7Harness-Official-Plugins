@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"flag"
 	"fmt"
@@ -205,6 +206,14 @@ func loadKeys(o options) (map[string]string, error) {
 		raw, err := base64.StdEncoding.DecodeString(pub)
 		if err != nil || len(raw) != 32 {
 			return fmt.Errorf("公钥 %s 必须是 base64 的 32 字节 Ed25519 公钥", id)
+		}
+		// official 是内置官方索引公钥的保留 key_id：只允许写入与内置值相同的内容，
+		// 不能用 -keys/-key 把它覆盖成另一把公钥。
+		if strings.EqualFold(id, plugin.OfficialIndexKeyID) {
+			builtinRaw, berr := base64.StdEncoding.DecodeString(strings.TrimSpace(plugin.OfficialIndexPubkey))
+			if berr != nil || len(builtinRaw) != 32 || !bytes.Equal(raw, builtinRaw) {
+				return fmt.Errorf("key_id %s 是内置官方索引公钥，不允许通过 -keys/-key 覆盖为不同值", plugin.OfficialIndexKeyID)
+			}
 		}
 		keys[id] = pub
 		return nil
