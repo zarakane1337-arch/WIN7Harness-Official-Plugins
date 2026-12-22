@@ -2,6 +2,8 @@
 
 这个目录是 WIN7 Harness 官方插件市场的静态索引和信任根。客户端只接受签名索引；索引签名使用 `key_id=official` 的 Ed25519 公钥，公钥内置在客户端源码的 `pkg/plugin.OfficialIndexPubkey`。
 
+> 本目录属于 **official** 信任域，只承载官方第一方插件；社区/第三方插件不再提交到本仓库，而由独立社区仓库 `zarakane1337-arch/WIN7Harness-Community-Plugins` 承载（社区索引 `key_id=community`，独立密钥签名，作者自签 `plugin.sig.json`；社区仓库脚手架在孤儿分支 `community-bootstrap`）。双信任域拆分见 [`docs/market-split-design.md`](../docs/market-split-design.md)，客户端多源契约见 [`docs/client-multi-source-contract.md`](../docs/client-multi-source-contract.md)。
+
 ## 目录
 
 ```text
@@ -119,6 +121,8 @@ go run ./cmd/registryadmin list
 ```
 
 `add` 会从 ZIP 读取清单与作者签名，校验作者签名，计算整包 SHA256/size，再写 `index.json` 和 `index.sig.json`。`-key-id` 默认 `official`；使用官方 key_id 时会校验私钥指纹与内置公钥一致。
+
+`publish` 子命令用于社区仓库：读取 `-reviews` 下全部 `decision=approved` 且未 `yanked` 的审核记录，校验 `-packages` 中对应 ZIP 的 sha256 与作者公钥，整体重建 `-index` 并签名（`-key-id` 默认 `community`）。它不用于官方索引，也不持有任何私钥以外的密钥来源；社区发布见 [`docs/market-split-design.md`](../docs/market-split-design.md)。
 
 ## Registry 服务（MVP）
 

@@ -135,15 +135,16 @@ go run ./cmd/plugincheck -index index.json `
 
 工具检查：索引 schema、签名、ID/版本、下载 URL、SHA256、作者公钥、权限、依赖可解，以及本地 ZIP 的清单/签名。失败返回非零退出码并列出具体问题。
 
-## 9. 上架 PR
+## 9. 上架 PR（社区通道）
 
-官方市场走提交目录审核：插件包与索引位于独立官方插件仓库 `zarakane1337-arch/WIN7Harness-Official-Plugins`；把插件包放到 `registry/submissions/<id>/<version>/`，约定见 [`registry/submissions/README.md`](../registry/submissions/README.md)。
+非官方（社区/第三方）插件不再上架到官方插件仓库，而是走独立的社区仓库 `zarakane1337-arch/WIN7Harness-Community-Plugins`（community 信任域：索引 `key_id=community`，由社区密钥签名，不依赖官方私钥；官方插件仓库只承载第一方插件）。社区仓库内容由官方插件仓库的 `community-bootstrap` 分支准备。
 
-1. 用作者私钥签清单，确保 `plugin.sig.json` 在 ZIP 根目录。
-2. 提交 PR：目录内恰好一个 ZIP，目录 ID/版本与清单完全一致。
-3. PR 描述附：变更说明、权限说明、测试方式、许可证、Win7 测试结果。
-4. CI 运行 `go run ./cmd/submissioncheck -submissions registry/submissions -index registry/index.json -keys registry/trust/index.keys` 并产出报告；维护者在插件市场控制台审核后合并，插件包归档到 GitHub Release，官方索引由维护者签名发布。
-5. 审核按 [`plugin-review-checklist.md`](plugin-review-checklist.md) 逐项检查。
+1. 用作者私钥签清单，确保 `plugin.sig.json` 在 ZIP 根目录（见 §5、§6）。
+2. Fork 社区仓库并新建分支，提交 `submissions/<id>/<version>/<id>-<version>.zip`（目录内恰好一个 ZIP，目录 ID/版本与清单完全一致；约定见社区仓库 `submissions/README.md`）。不要修改 `registry/index.json`、`index.sig.json` 或 `registry/trust/`。
+3. 提 PR，描述附：变更说明、权限说明（每项权限对应真实行为）、测试方式、许可证、Win7 测试结果。
+4. 社区 CI 使用官方插件仓库固定 ref 的工具运行 `submissioncheck -submissions submissions -index registry/index.json -extra-index <官方>/registry/index.json -keys registry/trust/index.keys -reviews reviews -json submission-report.json` 与 `plugincheck -offline`，并上传报告工件。提交 ID 与官方索引同 ID（或同 ID+版本已在官方索引）会被 `-extra-index` 拒绝。
+5. 维护者按 [`plugin-review-checklist.md`](plugin-review-checklist.md) 与社区仓库 `docs/review-policy.md` 逐项检查，通过后写入审核记录 `reviews/<id>/<version>.json`，把 ZIP 归档到 `registry/plugins/<id>-<version>.zip`，并在本地离线运行 `registryadmin publish`（`-key-id community`）整体重建并签名 `registry/index.json` / `registry/index.sig.json`；审核后换包（sha256 与记录不一致）会被拒绝。
+6. 细节见 [`market-split-design.md`](market-split-design.md) 与社区仓库 `docs/submission-guide.md`。
 
 需要自己的索引源（私有分发）时，仍可按 [`registry/README.md`](../registry/README.md) 自建索引并签名。
 
