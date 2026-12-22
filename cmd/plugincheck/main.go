@@ -206,6 +206,13 @@ func loadKeys(o options) (map[string]string, error) {
 		if err != nil || len(raw) != 32 {
 			return fmt.Errorf("公钥 %s 必须是 base64 的 32 字节 Ed25519 公钥", id)
 		}
+		if strings.EqualFold(id, plugin.OfficialIndexKeyID) {
+			// official 是保留 key_id，不允许被 -keys/-key 覆盖；值与内置公钥不一致直接报错。
+			if want := strings.TrimSpace(plugin.OfficialIndexPubkey); pub != want {
+				return fmt.Errorf("key_id %q 是内置官方索引公钥保留名，不允许覆盖", plugin.OfficialIndexKeyID)
+			}
+			id = plugin.OfficialIndexKeyID
+		}
 		keys[id] = pub
 		return nil
 	}

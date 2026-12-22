@@ -258,6 +258,45 @@ func TestCommittedExampleInstallsAndResolves(t *testing.T) {
 	}
 }
 
+func TestLoadKeysRejectsOfficialOverride(t *testing.T) {
+	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := base64.StdEncoding.EncodeToString(otherPub)
+
+	for _, tc := range []struct {
+		name string
+		opts func(t *testing.T) options
+	}{
+		{"key-flag", func(t *testing.T) options { return options{keys: []string{"official=" + other}} }},
+		{"keys-file", func(t *testing.T) options {
+			p := filepath.Join(t.TempDir(), "index.keys")
+			if err := os.WriteFile(p, []byte("official="+other+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return options{keysFile: p}
+		}},
+		{"case-insensitive", func(t *testing.T) options { return options{keys: []string{"Official=" + other}} }},
+	} {
+		if _, err := loadKeys(tc.opts(t)); err == nil || !strings.Contains(err.Error(), "official") {
+			t.Fatalf("%s: 覆盖 official 应报错，err=%v", tc.name, err)
+		}
+	}
+
+	// 与内置值一致：允许；其余 key_id 照旧。
+	keys, err := loadKeys(options{keys: []string{"official=" + plugin.OfficialIndexPubkey, "community=" + other}})
+	if err != nil {
+		t.Fatalf("loadKeys: %v", err)
+	}
+	if keys[plugin.OfficialIndexKeyID] != plugin.OfficialIndexPubkey {
+		t.Fatalf("official=%q", keys[plugin.OfficialIndexKeyID])
+	}
+	if keys[plugin.CommunityIndexKeyID] != other {
+		t.Fatalf("community=%q", keys[plugin.CommunityIndexKeyID])
+	}
+}
+
 func TestCommittedExample(t *testing.T) {
 	root := filepath.Join("..", "..")
 	o := options{
