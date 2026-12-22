@@ -40,6 +40,8 @@ const (
 	DefaultIndexTimeout = 10 * time.Second
 	// OfficialIndexKeyID 是官方索引公钥的保留 key_id。
 	OfficialIndexKeyID = "official"
+	// CommunityIndexKeyID 是社区索引公钥的保留 key_id。
+	CommunityIndexKeyID = "community"
 )
 
 // DefaultIndexURL 是官方插件索引；构建可用 -ldflags -X 覆盖。
