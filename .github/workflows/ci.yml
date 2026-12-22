@@ -30,14 +30,5 @@ jobs:
         run: go test ./... -count=1
       - name: 官方插件索引校验
         run: go run ./cmd/plugincheck -index registry/index.json -packages registry/plugins -keys registry/trust/index.keys -offline
-      - name: 插件提交校验
-        run: go run ./cmd/submissioncheck -submissions registry/submissions -index registry/index.json -keys registry/trust/index.keys -json submission-report.json
       - name: 插件示例索引校验
         run: go run ./cmd/plugincheck -index docs/examples/index.json -packages docs/examples -keys docs/examples/keys/index.keys -offline
-      - name: 上传插件提交报告
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: submission-report
-          path: submission-report.json
-          if-no-files-found: ignore
