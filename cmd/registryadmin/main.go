@@ -36,6 +36,7 @@ func main() {
 	zipPath := fs.String("zip", "", "插件 ZIP")
 	download := fs.String("download", "", "插件下载 URL")
 	baseURL := fs.String("base-url", "", "下载根地址（与 -zip 文件名拼出 download）")
+	reviewPath := fs.String("review", "", "审核记录 JSON（发布时复核与 ZIP 一致，防止审核后换包）")
 	id := fs.String("id", "", "插件 ID")
 	version := fs.String("version", "", "插件版本")
 	force := fs.Bool("force", false, "覆盖已存在的同版本")
@@ -44,7 +45,7 @@ func main() {
 	var err error
 	switch cmd {
 	case "add":
-		err = addPlugin(*indexPath, *zipPath, *download, *baseURL, *keyPath, *keyID, *force)
+		err = addPlugin(*indexPath, *zipPath, *download, *baseURL, *reviewPath, *keyPath, *keyID, *force)
 	case "yank":
 		err = yankPlugin(*indexPath, *id, *version, *keyPath, *keyID)
 	case "sign":
@@ -64,7 +65,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `用法：registryadmin <命令> [参数]
 
-  add  -zip p.zip -download https://…/p.zip -key index.key [-index registry/index.json] [-force]
+  add  -zip p.zip -download https://…/p.zip -key index.key [-review reviews/<id>/<version>.json] [-index registry/index.json] [-force]
   yank -id example -version 1.0.0 -key index.key
   sign -key index.key [-index registry/index.json]
   list [-index registry/index.json]
@@ -204,7 +205,48 @@ func readPackage(zipPath string) (*plugin.Manifest, string, error) {
 	return m, sig.Pubkey, nil
 }
 
-func addPlugin(indexPath, zipPath, download, baseURL, keyPath, keyID string, force bool) error {
+// verifyReviewBinding 在写入索引前复核审核记录与当前插件包一致，防止审核通过后换包：
+// 记录必须是 decision=approved 且未 yanked，id/version/sha256 与当前 ZIP 一致，
+// author_pubkey 与包内作者签名公钥一致。任一不符即拒绝发布（不写索引）。
+func verifyReviewBinding(reviewPath string, m *plugin.Manifest, authorPub, zipSHA string) error {
+	raw, err := plugin.ReadReviewFile(strings.TrimSpace(reviewPath))
+	if err != nil {
+		return fmt.Errorf("读取审核记录失败：%w", err)
+	}
+	rec, err := plugin.ParseReview(raw)
+	if err != nil {
+		return fmt.Errorf("审核记录无效：%w", err)
+	}
+	if rec.Decision != plugin.ReviewDecisionApproved {
+		return fmt.Errorf("审核记录 decision=%s：只有 %s 记录才能发布", rec.Decision, plugin.ReviewDecisionApproved)
+	}
+	if rec.Yanked {
+		return fmt.Errorf("审核记录已标记 yanked，拒绝发布")
+	}
+	if rec.ID != m.ID {
+		return fmt.Errorf("审核记录 id %q 与插件 id %q 不一致", rec.ID, m.ID)
+	}
+	if rec.Version != m.Version {
+		return fmt.Errorf("审核记录 version %q 与插件 version %q 不一致", rec.Version, m.Version)
+	}
+	if !strings.EqualFold(rec.SHA256, zipSHA) {
+		return fmt.Errorf("审核记录 sha256 与当前 ZIP 不一致（审核后换包？记录 %s，实际 %s）", rec.SHA256, zipSHA)
+	}
+	wantPub, err := base64.StdEncoding.DecodeString(rec.AuthorPubkey)
+	if err != nil || len(wantPub) != ed25519.PublicKeySize {
+		return fmt.Errorf("审核记录 author_pubkey 格式非法")
+	}
+	gotPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(authorPub))
+	if err != nil || len(gotPub) != ed25519.PublicKeySize {
+		return fmt.Errorf("包内作者签名公钥格式非法")
+	}
+	if wantFP, gotFP := plugin.PublicKeyFingerprint(wantPub), plugin.PublicKeyFingerprint(gotPub); wantFP != gotFP {
+		return fmt.Errorf("审核记录 author_pubkey 与包内作者签名公钥不一致（记录指纹 %s，包 %s）", wantFP, gotFP)
+	}
+	return nil
+}
+
+func addPlugin(indexPath, zipPath, download, baseURL, reviewPath, keyPath, keyID string, force bool) error {
 	if strings.TrimSpace(zipPath) == "" {
 		return fmt.Errorf("缺少 -zip")
 	}
@@ -227,6 +269,12 @@ func addPlugin(indexPath, zipPath, download, baseURL, keyPath, keyID string, for
 		return err
 	}
 	sum := sha256.Sum256(data)
+	zipSHA := hex.EncodeToString(sum[:])
+	if strings.TrimSpace(reviewPath) != "" {
+		if err := verifyReviewBinding(reviewPath, m, authorPub, zipSHA); err != nil {
+			return err
+		}
+	}
 
 	idx, _, err := loadIndex(indexPath)
 	if err != nil {

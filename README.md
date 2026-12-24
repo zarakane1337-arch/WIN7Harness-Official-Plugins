@@ -3,7 +3,7 @@
 本仓库是 WIN7 Harness 的官方插件市场，承载插件生态的完整发布链路：
 
 - **插件源码**：`plugins/`（每个插件独立 Go module，含 `_template` 模板与官方插件源码）
-- **签名索引**：`registry/`（`index.json`、`index.sig.json`、信任根 `trust/`、已发布 ZIP 与提交队列）
+- **签名索引**：`registry/`（`index.json`、`index.sig.json`、信任根 `trust/`、已发布 ZIP、提交队列与审核记录）
 - **发布工具**：`cmd/pluginsign`、`cmd/registryadmin`、`cmd/plugincheck`、`cmd/submissioncheck`、`cmd/registryserve`
 - **插件 SDK 与文档**：`pkg/plugin/`、`docs/plugin-development.md`、`docs/plugin-spec.md`、`docs/plugin-review-checklist.md`
 
@@ -31,7 +31,7 @@ https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins
 │  ├─ pluginsign/                # 生成 Ed25519 密钥、签插件清单/索引
 │  ├─ registryadmin/             # add / yank / sign / list 官方索引（离线签名）
 │  ├─ plugincheck/               # 校验索引签名、ZIP 哈希、作者签名、依赖
-│  ├─ submissioncheck/           # 校验 registry/submissions 下的插件提交
+│  ├─ submissioncheck/           # 校验 registry/submissions 提交与 registry/reviews 审核记录
 │  └─ registryserve/             # 上传/审核/审计后端 MVP（不持有索引私钥）
 ├─ internal/
 │  ├─ core/                      # pkg/plugin 复用的配置/路径/原子写等基础能力
@@ -51,6 +51,7 @@ https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins
 │  │  ├─ official-author.pub     # 官方插件作者公钥（提交）
 │  │  └─ example-author.pub      # 示例插件作者公钥（提交）
 │  ├─ plugins/                   # 已发布插件 ZIP（提交，索引固定整包 SHA256）
+│  ├─ reviews/                   # 审核记录（<id>/<version>.json，见 reviews/README.md）
 │  └─ submissions/               # 插件提交目录（<id>/<version>/<zip>）
 ├─ scripts/
 │  └─ build-registry.ps1         # 本地一键重建示例索引/签名/信任根
@@ -58,6 +59,7 @@ https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins
 │  ├─ plugin-development.md      # 插件开发指南
 │  ├─ plugin-spec.md             # 插件规范
 │  ├─ plugin-review-checklist.md # 插件审核清单
+│  ├─ marketplace-security-design.md # 单一信任根与审核记录决策记录
 │  └─ examples/                  # 完整示例索引与示例插件包
 └─ keys/                         # 本地私钥目录（.gitignore 忽略，绝不入库）
 ```
@@ -95,7 +97,8 @@ https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins
 
    go run ./cmd/submissioncheck `
      -submissions registry\submissions -index registry\index.json `
-     -keys registry\trust\index.keys -json submission-report.json
+     -keys registry\trust\index.keys -reviews registry\reviews `
+     -json submission-report.json
    ```
 
 6. **提 PR**：提交 `registry/` 下的索引、签名、ZIP（以及必要时的 `plugins/` 源码）与审核清单要求的证据；合并后确认 raw 地址可访问。
@@ -104,7 +107,7 @@ https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins
 
 ## 非官方作者发布插件流程
 
-非官方（社区/第三方）作者可通过「提交目录 PR」或「自托管 ZIP + 索引条目 PR」把插件上架到官方市场。插件包必须由作者本人用 Ed25519 私钥签名（`plugin.sig.json` 位于 ZIP 根目录），最终索引仍由维护者用官方索引私钥签名。
+非官方（社区/第三方）作者可通过「提交目录 PR」或「自托管 ZIP + 索引条目 PR」把插件上架到官方市场。插件包必须由作者本人用 Ed25519 私钥签名（`plugin.sig.json` 位于 ZIP 根目录）；社区插件**必须经官方审核**，审核通过后写入结构化审核记录 `registry/reviews/<id>/<version>.json`，由维护者用官方索引私钥签名并入官方索引发布（单一信任根，客户端零改动；见 [市场安全设计](docs/marketplace-security-design.md) 与 [审核记录目录](registry/reviews/README.md)）。
 
 ### 1. 准备插件包
 
@@ -135,22 +138,32 @@ https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins
 ```powershell
 go run ./cmd/submissioncheck `
   -submissions registry\submissions -index registry\index.json `
-  -keys registry\trust\index.keys
+  -keys registry\trust\index.keys -reviews registry\reviews
 ```
 
-工具只读检查：ZIP 条目安全（路径穿越、符号链接、重复条目、数量/大小/压缩比限额）、清单严格解析与权限白名单、作者签名验签并输出公钥指纹、目录与清单 ID/版本一致、跨目录重复提交，以及与已上架索引比对（同版本不得重复上架；同 ID 更换发布者公钥会被拒绝）。`-json submission-report.json` 可输出机器可读报告。
+工具只读检查：ZIP 条目安全（路径穿越、符号链接、重复条目、数量/大小/压缩比限额）、清单严格解析与权限白名单、作者签名验签并输出公钥指纹、目录与清单 ID/版本一致、跨目录重复提交，以及与已上架索引比对（同版本不得重复上架；同 ID 更换发布者公钥会被拒绝）。`-json submission-report.json` 可输出机器可读报告。`-reviews registry\reviews` 会校验已存在的审核记录（`id`/`version`/`sha256`/`author_pubkey` 与包一致且 `decision=approved`）；审核发生在提交之后，记录缺失只提示警告。
 
 ### 3. 上架方式一：提交目录 PR（推荐）
 
 1. Fork 仓库并新建分支，提交 `registry/submissions/<id>/<version>/<id>-<version>.zip`（目录内恰好一个 ZIP；只提交插件包，不要带入 `keys/`、私钥或构建临时文件；目录约定见 [registry/submissions/README.md](registry/submissions/README.md)）。不要修改 `registry/index.json`、`registry/trust/` 或官方签名文件。
 2. 提 PR，描述附：变更说明、权限说明（每项权限对应真实行为）、测试方式、许可证、Win7 测试结果（版本/架构/生命周期步骤）。
-3. CI 自动运行 `submissioncheck` 并上传 `submission-report.json` 工件；维护者按 [插件上架审核清单](docs/plugin-review-checklist.md) 在插件市场控制台审核。
-4. 审核通过后由维护者合并 PR、把插件包归档到 GitHub Release，并用官方索引私钥重建并签名 `registry/index.json` / `registry/index.sig.json`（`key_id=official`）。合并前插件不会出现在市场；客户端只缓存**已验签**索引。
-5. 发布新版本时重复以上步骤：同一 `id` 递增 `version`，提交到 `registry/submissions/<id>/<新版本>/`，并保持使用同一作者密钥（换钥会导致升级被拒绝，需维护者显式确认）。拒绝或要求修改时维护者在 PR 留下评论；yank/下架与发布者变更由维护者记录到审计日志。
+3. CI 自动运行 `submissioncheck -reviews registry/reviews` 并上传 `submission-report.json` 工件；维护者按 [插件上架审核清单](docs/plugin-review-checklist.md) 在插件市场控制台审核。
+4. 审核通过后由维护者写结构化审核记录 `registry/reviews/<id>/<version>.json`（`decision=approved`，格式见 [registry/reviews/README.md](registry/reviews/README.md)），把 ZIP 从 `registry/submissions/` 归位到 `registry/plugins/<id>-<version>.zip`（同 PR 移除提交目录，避免已上架版本被判重复），并用 `registryadmin add -review` 绑定发布：
+
+   ```powershell
+   go run ./cmd/registryadmin add `
+     -zip registry\plugins\<id>-<version>.zip `
+     -download https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins/main/registry/plugins/<id>-<version>.zip `
+     -review registry\reviews\<id>\<version>.json `
+     -key keys\registry-index.key
+   ```
+
+   发布时 `-review` 会复核记录与 ZIP 一致（`decision=approved`、未 `yanked`、`sha256` 与 `author_pubkey` 与包匹配），任一不符拒绝写入索引，防止审核后换包；索引仍由官方索引私钥签名（`key_id=official`）。合并前插件不会出现在市场；客户端只缓存**已验签**索引。
+5. 发布新版本时重复以上步骤：同一 `id` 递增 `version`，提交到 `registry/submissions/<id>/<新版本>/`，并保持使用同一作者密钥（换钥会导致升级被拒绝，需维护者显式确认）。要求修改时维护者在 PR 留下评论；最终拒绝时不合并 PR，并把 `decision=rejected` 的审核记录留档到 `registry/reviews/`（该版本号随即关闭，作者修订后需递增版本重新提交）；yank/下架沿用 `registryadmin yank`，并同时把审核记录的 `yanked` 置为 `true`。
 
 ### 4. 上架方式二：自托管 ZIP + 索引条目 PR
 
-第三方插件也可把 ZIP 托管在自己的可公开访问 HTTPS 地址（记录 SHA256 与 size），以 PR 方式向 `registry/index.json` 提交条目，填写与清单一致的 `author_pubkey`、`download`、`sha256`、`size`、`permissions`、`dependencies`、`min_app_version`。维护者审核并用 `registryadmin add` 重签索引后生效。
+第三方插件也可把 ZIP 托管在自己的可公开访问 HTTPS 地址（记录 SHA256 与 size），以 PR 方式向 `registry/index.json` 提交条目，填写与清单一致的 `author_pubkey`、`download`、`sha256`、`size`、`permissions`、`dependencies`、`min_app_version`。维护者审核后写入 `registry/reviews/<id>/<version>.json`，并用 `registryadmin add -review registry/reviews/<id>/<version>.json` 重签索引后生效（记录与 ZIP 绑定，防审核后换包）。
 
 需要私有分发时，作者可按 [registry/README.md](registry/README.md) 与 `cmd/pluginsign -kind index` 自建索引并自行签名，客户端通过 `plugin_index_url` / `plugin_index_keys` 配置信任该索引。
 
@@ -182,7 +195,7 @@ go build ./...
 go vet ./...
 go test ./...
 go run ./cmd/plugincheck -index registry/index.json -packages registry/plugins -keys registry/trust/index.keys -offline
-go run ./cmd/submissioncheck -submissions registry/submissions -index registry/index.json -keys registry/trust/index.keys -json submission-report.json
+go run ./cmd/submissioncheck -submissions registry/submissions -index registry/index.json -keys registry/trust/index.keys -reviews registry/reviews -json submission-report.json
 go run ./cmd/plugincheck -index docs/examples/index.json -packages docs/examples -keys docs/examples/keys/index.keys -offline
 ```
 

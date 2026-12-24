@@ -266,6 +266,160 @@ func TestCheckRejectsAlreadyPublished(t *testing.T) {
 	}
 }
 
+func addSubmissionZip(t *testing.T, subs, id, version string, priv ed25519.PrivateKey) (sha, pubB64 string) {
+	t.Helper()
+	zipPath := makeZip(t, id, version, priv, true)
+	place(t, subs, id, version, zipPath)
+	sum, err := plugin.ComputeFileSHA256(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sum, base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
+}
+
+func reviewJSON(id, version, sha, pub, decision string) map[string]interface{} {
+	return map[string]interface{}{
+		"schema_version": 1,
+		"id":             id,
+		"version":        version,
+		"sha256":         sha,
+		"author_pubkey":  pub,
+		"decision":       decision,
+		"yanked":         false,
+		"checks": map[string]string{
+			"zip_safety":        "pass",
+			"manifest":          "pass",
+			"author_signature":  "pass",
+			"permissions":       "pass",
+			"behavior_security": "pass",
+			"win7_compat":       "pass",
+		},
+		"notes":       "test review",
+		"reviewers":   []string{"reviewer"},
+		"reviewed_at": "2026-12-22T00:00:00Z",
+	}
+}
+
+func writeReviewFile(t *testing.T, reviewsDir, id, version string, rec map[string]interface{}) string {
+	t.Helper()
+	dir := filepath.Join(reviewsDir, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, version+".json")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestCheckReviews(t *testing.T) {
+	dir := t.TempDir()
+	subs := filepath.Join(dir, "subs")
+	reviews := filepath.Join(dir, "reviews")
+	missingIndex := filepath.Join(dir, "index.json")
+	_, priv := testKey(t)
+	sha, pub := addSubmissionZip(t, subs, "demo-plugin", "1.0.0", priv)
+
+	run := func() *Report {
+		t.Helper()
+		rep, err := checkWithOptions(checkOptions{subsDir: subs, indexPath: missingIndex, reviewsDir: reviews})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+
+	// 审核记录目录不存在：配置错误，直接失败。
+	if _, err := checkWithOptions(checkOptions{subsDir: subs, indexPath: missingIndex, reviewsDir: reviews}); err == nil {
+		t.Fatal("审核记录目录缺失应返回错误")
+	}
+	if err := os.MkdirAll(reviews, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 记录缺失：仅提示（warning），不失败。
+	rep := run()
+	s := rep.Submissions[0]
+	if !rep.OK || s.Status != "warning" || s.ReviewFound {
+		t.Fatalf("缺失审核记录应仅提示：%+v", s)
+	}
+	if !strings.Contains(strings.Join(s.Warnings, "\n"), "尚无审核记录") {
+		t.Fatalf("缺少缺失提示：%+v", s)
+	}
+	if rep.ReviewsDir != filepath.ToSlash(reviews) {
+		t.Fatalf("report reviews_dir=%q", rep.ReviewsDir)
+	}
+
+	// 一致：通过。
+	writeReviewFile(t, reviews, "demo-plugin", "1.0.0", reviewJSON("demo-plugin", "1.0.0", sha, pub, "approved"))
+	rep = run()
+	s = rep.Submissions[0]
+	if !rep.OK || s.Status != "ok" || !s.ReviewFound || s.ReviewDecision != "approved" {
+		t.Fatalf("一致审核记录应通过：%+v", s)
+	}
+
+	// sha256 不一致（审核后换包）：报错。
+	writeReviewFile(t, reviews, "demo-plugin", "1.0.0", reviewJSON("demo-plugin", "1.0.0", strings.Repeat("0", 64), pub, "approved"))
+	rep = run()
+	if rep.OK || !strings.Contains(strings.Join(rep.Submissions[0].Errors, "\n"), "sha256") {
+		t.Fatalf("sha256 不一致应报错：%+v", rep.Submissions[0])
+	}
+
+	// author_pubkey 不一致：报错。
+	otherPub, _ := testKey(t)
+	writeReviewFile(t, reviews, "demo-plugin", "1.0.0", reviewJSON("demo-plugin", "1.0.0", sha, base64.StdEncoding.EncodeToString(otherPub), "approved"))
+	rep = run()
+	if rep.OK || !strings.Contains(strings.Join(rep.Submissions[0].Errors, "\n"), "author_pubkey") {
+		t.Fatalf("author_pubkey 不一致应报错：%+v", rep.Submissions[0])
+	}
+
+	// decision=rejected：报错。
+	writeReviewFile(t, reviews, "demo-plugin", "1.0.0", reviewJSON("demo-plugin", "1.0.0", sha, pub, "rejected"))
+	rep = run()
+	s = rep.Submissions[0]
+	if rep.OK || s.ReviewDecision != "rejected" || !strings.Contains(strings.Join(s.Errors, "\n"), "decision=rejected") {
+		t.Fatalf("rejected 记录应报错：%+v", s)
+	}
+
+	// id 与提交不一致：报错。
+	writeReviewFile(t, reviews, "demo-plugin", "1.0.0", reviewJSON("other-plugin", "1.0.0", sha, pub, "approved"))
+	rep = run()
+	if rep.OK || !strings.Contains(strings.Join(rep.Submissions[0].Errors, "\n"), "id") {
+		t.Fatalf("记录 id 不一致应报错：%+v", rep.Submissions[0])
+	}
+
+	// version 与提交不一致：报错。
+	writeReviewFile(t, reviews, "demo-plugin", "1.0.0", reviewJSON("demo-plugin", "2.0.0", sha, pub, "approved"))
+	rep = run()
+	if rep.OK || !strings.Contains(strings.Join(rep.Submissions[0].Errors, "\n"), "version") {
+		t.Fatalf("记录 version 不一致应报错：%+v", rep.Submissions[0])
+	}
+
+	// yanked 记录：提示（不阻断提交校验；add -review 会拒绝发布）。
+	yanked := reviewJSON("demo-plugin", "1.0.0", sha, pub, "approved")
+	yanked["yanked"] = true
+	writeReviewFile(t, reviews, "demo-plugin", "1.0.0", yanked)
+	rep = run()
+	s = rep.Submissions[0]
+	if !rep.OK || !s.ReviewFound || !strings.Contains(strings.Join(s.Warnings, "\n"), "yanked") {
+		t.Fatalf("yanked 记录应提示：%+v", s)
+	}
+
+	// 记录 JSON 无效：报错。
+	if err := os.WriteFile(filepath.Join(reviews, "demo-plugin", "1.0.0.json"), []byte(`{"schema_version":1,"id":"demo-plugin"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep = run()
+	if rep.OK || !strings.Contains(strings.Join(rep.Submissions[0].Errors, "\n"), "无效") {
+		t.Fatalf("无效审核记录应报错：%+v", rep.Submissions[0])
+	}
+}
+
 func TestCheckVerifiesIndexSignature(t *testing.T) {
 	dir := t.TempDir()
 	subs := filepath.Join(dir, "subs")
@@ -313,5 +467,18 @@ func TestCheckVerifiesIndexSignature(t *testing.T) {
 	}
 	if _, err := check(subs, idxPath, keysPath); err == nil {
 		t.Fatal("错误索引公钥应验签失败")
+	}
+}
+
+func TestSafeReviewFileSegment(t *testing.T) {
+	for _, ok := range []string{"1.0.0", "1.0.0-beta.1", "demo-plugin"} {
+		if !safeReviewFileSegment(ok) {
+			t.Errorf("%q 应视为安全路径段", ok)
+		}
+	}
+	for _, bad := range []string{"", ".", "..", "1.0.0-../../x", `1.0.0-..\..\x`, "1.0.0-..", "a/b", `a\b`} {
+		if safeReviewFileSegment(bad) {
+			t.Errorf("%q 不应视为安全路径段", bad)
+		}
 	}
 }

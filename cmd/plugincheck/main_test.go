@@ -270,3 +270,60 @@ func TestCommittedExample(t *testing.T) {
 		t.Fatalf("example registry: %v", err)
 	}
 }
+
+func TestLoadKeysProtectsOfficialKey(t *testing.T) {
+	builtin := strings.TrimSpace(plugin.OfficialIndexPubkey)
+	if builtin == "" {
+		t.Fatal("OfficialIndexPubkey 为空")
+	}
+	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := base64.StdEncoding.EncodeToString(otherPub)
+
+	// 默认内置官方公钥仍然生效。
+	keys, err := loadKeys(options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys[plugin.OfficialIndexKeyID] != builtin {
+		t.Fatalf("缺少内置官方公钥：%+v", keys)
+	}
+
+	// 与内置相同值的 official 允许出现（不改变内置值）。
+	keys, err = loadKeys(options{keys: []string{plugin.OfficialIndexKeyID + "=" + builtin}})
+	if err != nil {
+		t.Fatalf("相同官方公钥不应报错：%v", err)
+	}
+	if keys[plugin.OfficialIndexKeyID] != builtin {
+		t.Fatalf("官方公钥被改写：%q", keys[plugin.OfficialIndexKeyID])
+	}
+
+	// -key 用不同公钥覆盖 official：报错。
+	if _, err := loadKeys(options{keys: []string{plugin.OfficialIndexKeyID + "=" + other}}); err == nil || !strings.Contains(err.Error(), "official") {
+		t.Fatalf("different -key override should fail: %v", err)
+	}
+
+	// -keys 文件用不同公钥覆盖 official：报错。
+	keysFile := filepath.Join(t.TempDir(), "index.keys")
+	if err := os.WriteFile(keysFile, []byte(plugin.OfficialIndexKeyID+"="+other+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadKeys(options{keysFile: keysFile}); err == nil || !strings.Contains(err.Error(), "official") {
+		t.Fatalf("different keys-file override should fail: %v", err)
+	}
+
+	// 其他 key_id 照旧。
+	otherFile := filepath.Join(t.TempDir(), "index.keys")
+	if err := os.WriteFile(otherFile, []byte("test-index="+other+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keys, err = loadKeys(options{keysFile: otherFile})
+	if err != nil {
+		t.Fatalf("other key id should load: %v", err)
+	}
+	if keys["test-index"] != other {
+		t.Fatalf("test-index=%q", keys["test-index"])
+	}
+}
