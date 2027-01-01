@@ -142,8 +142,9 @@ go run ./cmd/plugincheck -index index.json `
 1. 用作者私钥签清单，确保 `plugin.sig.json` 在 ZIP 根目录。
 2. 提交 PR：目录内恰好一个 ZIP，目录 ID/版本与清单完全一致。
 3. PR 描述附：变更说明、权限说明、测试方式、许可证、Win7 测试结果。
-4. CI 运行 `go run ./cmd/submissioncheck -submissions registry/submissions -index registry/index.json -keys registry/trust/index.keys` 并产出报告；维护者在插件市场控制台审核后合并，插件包归档到 GitHub Release，官方索引由维护者签名发布。
-5. 审核按 [`plugin-review-checklist.md`](plugin-review-checklist.md) 逐项检查。
+4. CI 运行 `go run ./cmd/submissioncheck -submissions registry/submissions -index registry/index.json -keys registry/trust/index.keys -reviews registry/reviews` 并产出报告；维护者在插件市场控制台审核。
+5. 审核通过后，维护者写入结构化审核记录 `registry/reviews/<id>/<version>.json`（格式见 [`registry/reviews/README.md`](../registry/reviews/README.md)），把 ZIP 归位到 `registry/plugins/`，并用 `registryadmin add -review registry/reviews/<id>/<version>.json` 把记录与包绑定后由官方索引私钥签名发布（防审核后换包）；官方插件从 `plugins/` 源码构建发布时沿用不带 `-review` 的流程。拒绝的提交不合并，`decision=rejected` 记录同样留档到 `registry/reviews/`。
+6. 审核按 [`plugin-review-checklist.md`](plugin-review-checklist.md) 逐项检查；单一信任根与审核记录的设计见 [`marketplace-security-design.md`](marketplace-security-design.md)。
 
 需要自己的索引源（私有分发）时，仍可按 [`registry/README.md`](../registry/README.md) 自建索引并签名。
 

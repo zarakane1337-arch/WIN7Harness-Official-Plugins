@@ -59,3 +59,14 @@
 | 行为安全 |  |  |
 | Win7 验证 |  |  |
 | 审核人/日期 |  |  |
+
+## 8. 社区审核记录
+
+> 适用于 `registry/submissions/` 的社区/第三方插件提交；格式与字段约束见 [`registry/reviews/README.md`](../registry/reviews/README.md)，决策背景见 [`marketplace-security-design.md`](marketplace-security-design.md)。
+
+- [ ] 审核通过后，在发布 PR 中写入 `registry/reviews/<id>/<version>.json`：`decision=approved`，`sha256` 与待发布 ZIP 一致，`author_pubkey` 与 ZIP 内 `plugin.sig.json` 公钥一致。
+- [ ] `checks` 六项齐全且与证据对应：`zip_safety` / `manifest` / `author_signature` 为机器检查（以 `submissioncheck` 输出为据）；`permissions` 为机器+人工；`behavior_security` / `win7_compat` 为人工证据（后者为 Win7 SP1 实测声明）。
+- [ ] `reviewers` 填写实际审核人 GitHub 登录名，`reviewed_at` 为 RFC3339 时间；需要说明时写入 `notes`。
+- [ ] 发布命令带 `-review registry/reviews/<id>/<version>.json`（`registryadmin add -review ...`），确保发布时复核记录与 ZIP 一致；CI 的 `submissioncheck -reviews registry/reviews` 通过。
+- [ ] 拒绝的提交：不合并 PR，把 `decision=rejected` 的记录留档（附理由），不删除历史记录；记录留档后该版本号关闭，作者修订后需递增版本号重新提交。
+- [ ] 撤下（yank）版本：沿用 `registryadmin yank`，并把对应审核记录 `yanked` 置为 `true`。
