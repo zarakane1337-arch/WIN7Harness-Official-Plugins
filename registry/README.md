@@ -14,15 +14,34 @@ registry/
 │  ├─ example-author.pub      # 示例插件作者公钥（提交）
 │  └─ official-author.pub     # 官方插件作者公钥（提交）
 └─ plugins/
-   ├─ example-echo-1.0.0.zip  # 示例插件包（提交；含 amd64+386 双架构和 run.cmd）
-   ├─ pdf-tools-0.2.0.zip     # 官方 PDF 工具插件
-   ├─ text-encode-0.1.0.zip   # 官方文本编码插件
-   ├─ image-tools-0.1.0.zip   # 官方图片处理插件
-   ├─ hash-verify-0.1.0.zip   # 官方 SHA256 清单插件
-   ├─ json-tools-0.1.0.zip    # 官方 JSON 工具插件
+   ├─ example-echo-1.0.0.zip  # 示例插件包（提交；含 amd64+386 双架构和 run.cmd，已 yank）
    ├─ csv-tools-0.1.0.zip     # 官方 CSV 工具插件
-   └─ log-analyzer-0.1.0.zip  # 官方日志分析插件
+   ├─ excel-tools-0.1.0.zip   # 官方 Excel 工具插件
+   ├─ hash-verify-0.1.0.zip   # 官方 SHA256 清单插件
+   ├─ image-tools-0.1.0.zip   # 官方图片处理插件
+   ├─ json-tools-0.1.0.zip    # 官方 JSON 工具插件
+   ├─ log-analyzer-0.1.0.zip  # 官方日志分析插件
+   ├─ pdf-tools-0.2.0.zip     # 官方 PDF 工具插件
+   └─ text-encode-0.1.0.zip   # 官方文本编码插件
 ```
+
+## 源码与发布状态
+
+> 以 [`registry/index.json`](index.json) 为单一事实来源；可用 `go run ./cmd/registryadmin list` 查看当前索引中的实时版本与 yank 状态。
+
+| 插件 ID | 源码位置 | 索引版本 | 状态 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `csv-tools` | `plugins/csv-tools/` | `0.1.0` | 已发布（active） | CSV 统计、转换与清洗 |
+| `excel-tools` | `plugins/excel-tools/` | `0.1.0` | 已发布（active） | Excel `.xlsx`/`.xlsm` 读写与排版 |
+| `hash-verify` | `plugins/hash-verify/` | `0.1.0` | 已发布（active） | SHA256 清单生成与校验 |
+| `image-tools` | `plugins/image-tools/` | `0.1.0` | 已发布（active） | 图片信息、转换、缩放与压缩 |
+| `json-tools` | `plugins/json-tools/` | `0.1.0` | 已发布（active） | JSON 格式化、路径取值与对比 |
+| `log-analyzer` | `plugins/log-analyzer/` | `0.1.0` | 已发布（active） | 日志聚合摘要与正则检索 |
+| `pdf-tools` | `plugins/pdf-tools/` | `0.2.0` | 已发布（active） | PDF 合并/拆分/压缩/读取 |
+| `text-encode` | `plugins/text-encode/` | `0.1.0` | 已发布（active） | 文本编码检测与转换 |
+| `example-echo` | `docs/examples/plugin-src/` | `1.0.0` | 已撤销（yanked） | 市场链路冒烟示例，不在市场展示 |
+| `asr-cloud` | `plugins/asr-cloud/` | 未入索引 | 仅源码（未发布） | 云端语音转写服务插件 |
+| `asr-vosk` | `plugins/asr-vosk/` | 未入索引 | 仅源码（未发布） | 本地离线 Vosk 语音转写插件（386） |
 
 私钥只放在仓库外或被 `.gitignore` 忽略的 `keys/` 目录：
 
@@ -53,22 +72,30 @@ https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins
 https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins/main/registry/plugins/example-echo-1.0.0.zip
 ```
 
-## 重建 / 重新签名
+## 重新签名与初始化示例索引
 
-需要 Go 1.20.14：
+日常维护（新增插件版本、撤销版本或仅重新签名）请使用 `cmd/registryadmin`（见下方「维护工具」），**不要**直接运行 `scripts/build-registry.ps1`：
+
+```powershell
+# 仅使用当前官方索引私钥重新签名 registry/index.json
+go run ./cmd/registryadmin sign -key keys\registry-index.key
+```
+
+`scripts/build-registry.ps1` 仅用于从零初始化或重置**仅含 `example-echo` 的示例索引**（需要 Go 1.20.14）。当 `registry/index.json` 已存在时，脚本默认拒绝执行以防止误删已发布插件；仅在确认要清空并重置索引时才显式传 `-ForceReset`：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-registry.ps1 `
-  -Go C:\go1.20.14\bin\go.exe
+  -Go C:\go1.20.14\bin\go.exe -ForceReset
 ```
 
 脚本会：
 
-1. 读取 `keys/registry-index.key` 与 `keys/registry-example-author.key`（缺失时默认失败；只有显式 `-GenKeys` 才生成新密钥，**会导致旧客户端无法验证新索引**）；
-2. 构建 amd64/386 示例 MCP 服务；
-3. 生成 `harness-plugin.json`、作者签名、双架构 ZIP；
-4. 写 `registry/index.json`，用 `key_id=official` 签名；
-5. 用 `cmd/plugincheck -offline` 自检索引、整包 SHA256、作者公钥和依赖。
+1. 检查 `registry/index.json` 是否已存在（存在且未传 `-ForceReset` 时直接中止）；
+2. 读取 `keys/registry-index.key` 与 `keys/registry-example-author.key`（缺失时默认失败；只有显式 `-GenKeys` 才生成新密钥，**会导致旧客户端无法验证新索引**）；
+3. 构建 amd64/386 示例 MCP 服务；
+4. 生成 `harness-plugin.json`、作者签名、双架构 ZIP；
+5. 重写仅含 `example-echo` 的 `registry/index.json`，用 `key_id=official` 签名；
+6. 用 `cmd/plugincheck -offline` 自检索引、整包 SHA256、作者公钥和依赖。
 
 发布前必须确认：
 
@@ -79,29 +106,34 @@ go run ./cmd/plugincheck -index registry\index.json `
 
 ## 本地验证
 
-`plugincheck` 只校验索引/签名/哈希；还要确认插件真的能启动并调用工具：
+`plugincheck` 只校验索引/签名/哈希；还要确认插件真的能启动并调用工具（使用 `cmd/plugine2e` 在隔离的 `WIN7HARNESS_HOME` 中跑 `install → enable → MCP stdio → disable → uninstall`，不联网、不修改仓库索引）：
 
 ```powershell
 go run ./cmd/plugine2e `
   -zip registry\plugins\example-echo-1.0.0.zip `
+  -id example-echo -tool echo -text hi
+
+# 也可显式指定隔离目录 -home，或用 -args 传任意 JSON 对象参数：
+go run ./cmd/plugine2e `
+  -zip docs\examples\example-echo-1.0.0.zip `
   -id example-echo -tool echo -text hi `
   -home C:\win7h-go\w7h-e2e-official
 ```
 
-Win7 上分别用 amd64/386 的 `plugine2e.exe` 跑一遍；示例包内的 `run.cmd` 会按架构选择对应 MCP 服务。
+Win7 上可分别用 amd64/386 构建的 `plugine2e.exe` 复测；`registry/plugins/example-echo-1.0.0.zip` 内的 `run.cmd` 会按架构选择对应 MCP 服务。
 
 ## 当前验证状态
 
-- 2026-12-10：`plugincheck` 对 `index.json` + `index.sig.json` + ZIP 通过（`key_id=official`）。
-- 2026-12-10：`plugine2e` 在 Windows 11 宿主机上分别用 amd64 和 386（WOW64）跑通 `install → enable → echo:hi → disable → uninstall`；386 路径由 `run.cmd` 选择 `example-echo-386.exe`。
-- 2026-12-10：推送到 `main` 后，客户端在 Windows 11 宿主机通过默认 raw URL 成功拉取索引并验签，缓存 `meta.json` 为 `verified=true / key_id=official`；UI 探针 270/270。
-- 2026-12-11：客户端 `FetchIndex` 用仓库内真实 `index.json` / `index.sig.json` 在本地 HTTP 服务上完成拉取、官方公钥验签与缓存单测；`DefaultIndexURL` 现在也是核心层的默认值，`registry/trust/index.pub` 与内置公钥由单测强制一致。
-- 2026-12-11：官方示例包在 Win7 SP1 x64 VM 上跑生命周期：amd64 与 386（WOW64）全部步骤 **PASS**。`VBoxManage guestcontrol` 有时报告 `0xC0000374`，但用 `cmd.exe` 包裹时打印 `PLUGIN_E2E_EXIT=0`，说明这是被杀掉的 MCP 后代进程/会话退出码，不是 `plugine2e` 自身崩溃。顺手修复了 MCP 关闭路径重复 `exec.Cmd.Wait` 和对已退出进程重复 `TerminateProcess` 的竞态。
-- 2026-12-11：该 Win7 VM 的公网 DNS 把 GitHub 解析到 `127.0.0.1`，Gitee CDN 的 HTTPS 也超时（同一 VM 访问百度正常）。改用 VirtualBox NAT 宿主地址 `10.0.2.2` 的本地 HTTP 镜像验证客户端路径：
-  - amd64 / 386 在线拉取：`verified=true key_id=official count=1 from_cache=false`
-  - amd64 断网缓存：`verified=true from_cache=true offline=true`
-- 尚未完成：默认公网 URL 在该 VM 的可达性（受 VM DNS/网络限制，不是客户端验签失败）。在可正常访问 GitHub 的 Win7 VM 上仍可直接复测。
-- 2026-12-21：轮换索引/作者密钥（三把新钥），`example-echo` 与 7 个官方插件用新钥重签并重建 ZIP，索引由新官方索引密钥重签（`key_id=official`）；`example-echo` 保持 `yanked=true`。
+- **本仓库当前可复现验证（Windows 宿主机，Go 1.20.14）**：
+  - `go vet ./...`、`go test ./... -count=1` 全量通过。
+  - `cmd/plugincheck` 离线校验 `registry/index.json`（8 个 active + 1 个 yanked）与 `docs/examples/index.json` 均通过；`cmd/submissioncheck` 通过。
+  - `cmd/plugine2e` 对 `docs/examples/example-echo-1.0.0.zip` 与 `registry/plugins/example-echo-1.0.0.zip` 均跑通 `install → enable → echo:hi → disable → uninstall`。
+- **历史验证记录（2026-12，主程序客户端与 Win7 VM）**：
+  - 2026-12-10：`plugincheck` 对 `index.json` + `index.sig.json` + ZIP 通过（`key_id=official`）；Windows 11 宿主机 amd64/386（WOW64）生命周期与客户端默认 raw URL 拉取验签通过。
+  - 2026-12-11：Win7 SP1 x64 VM 上 amd64 与 386（WOW64）生命周期全步通过；通过 NAT 宿主地址 `10.0.2.2` 本地镜像完成在线拉取与断网缓存验证。
+  - 2026-12-21：轮换索引/作者密钥（三把新钥），重签并重建所有已发布插件 ZIP 与索引；`example-echo` 保持 `yanked=true`；新增 `excel-tools 0.1.0`。
+- **尚未完成的外部验证**：
+  - Win7 SP1 真机/VM 上对默认 GitHub 公网 raw URL 的直连可达性（此前受 VM DNS/网络限制，非验签失败）以及当前 `cmd/plugine2e` 在 Win7 真机的复测。
 
 ## 维护工具
 
@@ -124,7 +156,10 @@ go run ./cmd/registryadmin list
 
 `cmd/registryserve` 提供上传/审核/审计的最小后端；它不持有索引私钥。
 
+### 本地开发启动示例（仅限本机测试）
+
 ```powershell
+# 警告：-admin-token dev-token 仅用于本机开发/自动化测试，严禁用于生产环境！
 go run ./cmd/registryserve `
   -addr 127.0.0.1:8092 `
   -data registry-data `
@@ -133,6 +168,13 @@ go run ./cmd/registryserve `
   -admin-token dev-token `
   -maintainers your-github-login
 ```
+
+### 生产部署安全要求
+
+- **凭据与认证**：禁止使用 `dev-token` 或弱口令；生产环境优先使用 GitHub OAuth，通过环境变量 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` 注入（避免密钥进入命令行历史或进程列表），若启用 `-admin-token` 必须使用高熵随机密钥并妥善保管。
+- **传输安全与网络隔离**：`registryserve` 本身仅监听明文 HTTP，生产必须仅绑定 `127.0.0.1` 并置于启用 HTTPS/TLS 的反向代理（如 Nginx/Caddy）之后，`-base-url` 与 `-public-url` 必须使用 `https://`。
+- **防滥用与内容检查**：保持每 IP 限流（`-rate-limit`，默认 `120`）开启，建议配置 `-scanner-exe` 接入病毒/内容扫描，并根据团队规模设置 `-required-approvals` 与 `-review-sla`。
+- **数据备份与离线签名**：定期停服执行 `-backup` 备份 `registry-data` 与公开目录并异地保存；官方索引私钥始终离线保存，由 `cmd/registryadmin` 单独签发，绝不部署在 `registryserve` 宿主机上。
 
 - 上传：`POST /api/v1/submissions`（multipart `zip`，Authorization: Bearer）；同版本默认拒绝，维护者可用 `replace=1`、`replace_reason`、`expected_sha256` 显式替换
 - 列表/详情：`GET /api/v1/submissions`
@@ -162,10 +204,9 @@ go run ./cmd/registryserve `
 
 1. 按 [插件开发指南](../docs/plugin-development.md) 打包并签名；作者私钥不能入库。
 2. 把 ZIP 放到 `registry/plugins/`（或你自己的 HTTPS 托管），记下 SHA256 和 size。
-3. 在 `registry/index.json` 增加版本条目，填 `author_pubkey`、`download`、`sha256`、`size`、`permissions`、`dependencies`、`min_app_version`。
-4. 用 `scripts/build-registry.ps1` 或 `cmd/pluginsign` 重新签 `index.sig.json`。
-5. 跑 `plugincheck`，提 PR 并附 [审核清单](../docs/plugin-review-checklist.md) 要求的证据。
-6. 合并后确认新仓库 GitHub raw 地址可访问（国内镜像暂缓，新 Gitee 镜像仓库建立后恢复；客户端当前已关闭镜像回退）；客户端只缓存**已验签**索引。
+3. 运行 `go run ./cmd/registryadmin add -zip registry\plugins\<id>-<version>.zip -download <HTTPS地址> -key keys\registry-index.key` 写入索引并重签 `index.sig.json`（若手动编辑了 `registry/index.json`，可用 `go run ./cmd/registryadmin sign -key keys\registry-index.key` 重新签名）。
+4. 跑 `plugincheck`，提 PR 并附 [审核清单](../docs/plugin-review-checklist.md) 要求的证据。
+5. 合并后确认新仓库 GitHub raw 地址可访问（国内镜像暂缓，新 Gitee 镜像仓库建立后恢复；客户端当前已关闭镜像回退）；客户端只缓存**已验签**索引。
 
 ## 密钥管理
 

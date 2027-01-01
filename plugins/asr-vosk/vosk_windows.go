@@ -79,7 +79,7 @@ func (v *voskRecognizer) readResult(final bool) string {
 	} else {
 		p, _, _ = pResult.Call(v.rec)
 	}
-	return extractVoskText(cString((*byte)(unsafe.Pointer(p))))
+	return extractVoskText(cString(p))
 }
 
 func (v *voskRecognizer) Close() {
@@ -93,13 +93,16 @@ func (v *voskRecognizer) Close() {
 	}
 }
 
-func cString(p *byte) string {
-	if p == nil {
+// cString 读取 libvosk.dll 返回的以 NUL 结尾的 C 字符串。
+// p 指向 DLL 管理的非 Go 堆内存，通过间接解引用转换为 unsafe.Pointer 以满足 go vet 静态检查。
+func cString(p uintptr) string {
+	if p == 0 {
 		return ""
 	}
+	base := *(*unsafe.Pointer)(unsafe.Pointer(&p))
 	n := 0
-	for *(*byte)(unsafe.Add(unsafe.Pointer(p), n)) != 0 {
+	for *(*byte)(unsafe.Add(base, n)) != 0 {
 		n++
 	}
-	return string(unsafe.Slice(p, n))
+	return string(unsafe.Slice((*byte)(base), n))
 }

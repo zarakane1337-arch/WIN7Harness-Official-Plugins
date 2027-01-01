@@ -2,7 +2,8 @@
   [string]$Go = "go",
   [string]$Version = "1.0.0",
   [string]$BaseURL = "https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins/main/registry/plugins",
-  [switch]$GenKeys
+  [switch]$GenKeys,
+  [switch]$ForceReset
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +48,12 @@ function Ensure-KeyPair([string]$prefix, [string]$label) {
 
 Push-Location $root
 try {
+  # ---------- 0. 防止误覆盖已有官方索引 ----------
+  $indexPath = Join-Path $registry "index.json"
+  if ((Test-Path $indexPath) -and (-not $ForceReset)) {
+    throw "检测到已存在索引文件：$indexPath。本脚本仅用于从零初始化/重建仅含 example-echo 的示例索引，直接运行会覆盖现有已发布插件。日常新增、撤销或重新签名请使用 cmd/registryadmin（add / yank / sign）；如确认要清空并重置为示例索引，请显式传入 -ForceReset。"
+  }
+
   # ---------- 1. 密钥 ----------
   $indexPrefix = Join-Path $keysDir "registry-index"
   $authorPrefix = Join-Path $keysDir "registry-example-author"

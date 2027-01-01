@@ -26,7 +26,7 @@ plugins/
 
 1. 复制 `_template/` 为 `plugins/<你的插件 id>/`。
 2. 改 `harness-plugin.json` 的 `id` / `name` / `description`。
-3. 把 `go.mod` 的 module 改为 `win7harness/plugins/<你的插件 id>`（不要改回并入主 `go.mod`）。
+3. 把 `go.mod` 的 module 改为 `win7harness/plugins/<模块名>`（例如 `win7harness/plugins/pdftools`，不要改回并入主 `go.mod`）。
 4. 在 `main.go` 里实现 `tools/list` 与 `tools/call`。
 5. `.\build.ps1` 生成 exe 与可安装 ZIP。
 6. 应用 → 图标轨「扩展与插件」→「已安装插件」→ 选 ZIP 安装。

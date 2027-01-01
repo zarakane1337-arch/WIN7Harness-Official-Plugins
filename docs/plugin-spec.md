@@ -2,7 +2,7 @@
 
 > 状态：**v1（M1）已实现**：包、清单、安装/卸载、验签、权限、MCP 注册、生命周期守卫。
 > **§9 索引读取/缓存/验签（SPEC-007）、市场浏览/安装/更新（SPEC-008）已实现**；依赖检查（SPEC-009）、运行时检测（SPEC-010）、同 ID 升级/回滚（SPEC-011）、统一错误模型（SPEC-012）、工具链/示例（SPEC-013）也已落地；Win7 SP1 x64 双架构实测（SPEC-014）通过。
-> 本文是插件作者与市场维护者的契约；需求见 [`requirements.md`](requirements.md)，取舍见 [`decisions.md`](decisions.md)。
+> 本文是插件作者与市场维护者的契约；开发指南见 [`plugin-development.md`](plugin-development.md)，审核清单见 [`plugin-review-checklist.md`](plugin-review-checklist.md)（原始需求文档 `requirements.md` 与架构决策 `decisions.md` 归档于主程序客户端仓库）。
 
 ## 1. 目标与术语
 
@@ -321,7 +321,7 @@ my-plugin.zip
 
 ## 9. 索引 index.json
 
-> 索引读取/缓存/验签（SPEC-007）、市场浏览/安装（SPEC-008）与升级/回滚（SPEC-011）均已实现。官方静态索引已上线到独立官方插件仓库 `zarakane1337-arch/WIN7Harness-Official-Plugins` 的 `registry/`；官方 registry 托管服务/审核后台已由 SPEC-030 落地（`cmd/registryserve`），市场已发布 `csv-tools`、`hash-verify`、`image-tools`、`json-tools`、`log-analyzer`、`pdf-tools`、`text-encode` 7 个插件（`example-echo` 已 yank，仅作链路冒烟）。
+> 索引读取/缓存/验签（SPEC-007）、市场浏览/安装（SPEC-008）与升级/回滚（SPEC-011）均已实现。官方静态索引已上线到独立官方插件仓库 `zarakane1337-arch/WIN7Harness-Official-Plugins` 的 `registry/`；官方 registry 托管服务/审核后台已由 SPEC-030 落地（`cmd/registryserve`）。当前已上架插件以 [`registry/index.json`](../registry/index.json) 为单一事实来源：包含 8 个在架官方插件（`csv-tools`、`excel-tools`、`hash-verify`、`image-tools`、`json-tools`、`log-analyzer`、`pdf-tools`、`text-encode`）与 1 个已 `yanked` 的冒烟示例（`example-echo`）；源码与发布状态明细见 [`registry/README.md`](../registry/README.md)。
 
 ### 9.1 结构
 
@@ -446,7 +446,7 @@ hello-plugin/
 Compress-Archive -Path .\hello-plugin\* -DestinationPath .\hello-plugin.zip -Force
 ```
 
-插件必须实现标准 MCP stdio：读取 stdin 的 JSON-RPC 行，响应 `initialize`、`tools/list`、`tools/call`。最小参考见 `internal/webchat/plugin_e2e_test.go` 里的 Python fake。
+插件必须实现标准 MCP stdio：读取 stdin 的 JSON-RPC 行，响应 `initialize`、`tools/list`、`tools/call`。最小参考见 [`docs/examples/plugin-src/main.go`](examples/plugin-src/main.go)。
 
 ### 13.2 生成签名（示例）
 
@@ -500,13 +500,14 @@ func main() {
 | 插件提交校验 | ✅ 已实现（`cmd/submissioncheck`：`registry/submissions/` 目录约定、只读 ZIP 校验、签名/指纹、重复与发布者变更检查、JSON 报告；CI 已接入） | Q6 |
 | WASM 沙箱 runtime | 已实现（WASM MCP、显式能力、能力/写入/函数调用预算、`mcp.args`/`mcp.env`、写前备份接入 `/undo`；见 SPEC-031） | ADR-014 / ADR-016 |
 
-验证命令：
+本仓库可运行验证命令：
 
 ```powershell
-go test ./pkg/plugin ./internal/webchat -count=1
+go vet ./...
 go test ./... -count=1
-node scripts/audit_ui.js
-node internal/webchat/web/verify_ui.js
+go run ./cmd/plugincheck -index registry/index.json -packages registry/plugins -keys registry/trust/index.keys -offline
+go run ./cmd/submissioncheck -submissions registry/submissions -index registry/index.json -keys registry/trust/index.keys
+go run ./cmd/plugine2e -zip docs/examples/example-echo-1.0.0.zip -id example-echo -tool echo -text hi
 ```
 
-> 当前 `go test ./internal/webchat -run TestPluginMCPEndToEnd` 需要 `python.exe`；未安装 Python 的机器会 skip，作者机器上已验证通过。
+> 注：WebChat / UI 集成测试（原 `internal/webchat` 与前端探针脚本）位于主程序客户端仓库，不在本插件仓库内；Win7 SP1 双架构实机验证记录属于历史里程碑证据，需在对应 Win7 环境中复测。

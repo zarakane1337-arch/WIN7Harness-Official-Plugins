@@ -4,7 +4,7 @@
 
 - **插件源码**：`plugins/`（每个插件独立 Go module，含 `_template` 模板与官方插件源码）
 - **签名索引**：`registry/`（`index.json`、`index.sig.json`、信任根 `trust/`、已发布 ZIP 与提交队列）
-- **发布工具**：`cmd/pluginsign`、`cmd/registryadmin`、`cmd/plugincheck`、`cmd/submissioncheck`、`cmd/registryserve`
+- **发布工具**：`cmd/pluginsign`、`cmd/registryadmin`、`cmd/plugincheck`、`cmd/submissioncheck`、`cmd/plugine2e`、`cmd/registryserve`
 - **插件 SDK 与文档**：`pkg/plugin/`、`docs/plugin-development.md`、`docs/plugin-spec.md`、`docs/plugin-review-checklist.md`
 
 主程序客户端从本仓库拉取签名索引，只接受由官方 Ed25519 公钥验证通过的索引（`schema_version=1`）。
@@ -31,6 +31,7 @@ https://raw.githubusercontent.com/zarakane1337-arch/WIN7Harness-Official-Plugins
 │  ├─ pluginsign/                # 生成 Ed25519 密钥、签插件清单/索引
 │  ├─ registryadmin/             # add / yank / sign / list 官方索引（离线签名）
 │  ├─ plugincheck/               # 校验索引签名、ZIP 哈希、作者签名、依赖
+│  ├─ plugine2e/                 # 本地 ZIP 生命周期端到端校验（隔离 home）
 │  ├─ submissioncheck/           # 校验 registry/submissions 下的插件提交
 │  └─ registryserve/             # 上传/审核/审计后端 MVP（不持有索引私钥）
 ├─ internal/
@@ -167,7 +168,7 @@ go run ./cmd/submissioncheck `
 约定：
 
 - `keys/` 不入库（见 `.gitignore`），私钥只保存在离线安全备份/密钥库中，禁止贴到聊天、日志或命令行历史。
-- `scripts/build-registry.ps1` 在缺少密钥时会直接失败；只有显式传 `-GenKeys` 才会生成新密钥（会使旧客户端无法验证新索引）。
+- `scripts/build-registry.ps1` 仅用于从零初始化示例索引：当 `registry/index.json` 已存在时默认拒绝覆盖（需显式 `-ForceReset`），日常更新/重签请用 `cmd/registryadmin`；缺少密钥时同样直接失败，只有显式传 `-GenKeys` 才会生成新密钥（会使旧客户端无法验证新索引）。
 - `registry/trust/index.pub` 必须与主仓库客户端 `pkg/plugin` 的 `OfficialIndexPubkey` **完全一致**。这是跨仓库同步义务：轮换官方索引密钥或修改任一侧后，必须同步另一侧并发布新版客户端，旧客户端不会接受新索引。
 - `registry/trust/index.keys` 是 `plugincheck`/`submissioncheck` 使用的公钥表（`official=<base64>`），同样必须与 `index.pub` 保持一致。
 - 索引结构 `schema_version=1` 已冻结；任何结构变更必须两仓协同发布，先由客户端支持新版本，再切换索引。
@@ -184,6 +185,7 @@ go test ./...
 go run ./cmd/plugincheck -index registry/index.json -packages registry/plugins -keys registry/trust/index.keys -offline
 go run ./cmd/submissioncheck -submissions registry/submissions -index registry/index.json -keys registry/trust/index.keys -json submission-report.json
 go run ./cmd/plugincheck -index docs/examples/index.json -packages docs/examples -keys docs/examples/keys/index.keys -offline
+go run ./cmd/plugine2e -zip docs/examples/example-echo-1.0.0.zip -id example-echo -tool echo -text hi
 ```
 
 `plugins/` 下每个插件是独立 Go module，不会被根目录 `go vet ./...` / `go test ./...` 覆盖；修改插件源码后需进入对应目录运行 `go test ./...` 与 `build.ps1`。

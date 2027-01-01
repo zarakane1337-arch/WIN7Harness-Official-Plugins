@@ -8,7 +8,7 @@
   "description": "最小 MCP 插件模板（复制后改名）",
   "author": "your-name",
   "license": "MIT",
-  "homepage": "https://github.com/MC5lan/WIN7Harness",
+  "homepage": "https://github.com/zarakane1337-arch/WIN7Harness-Official-Plugins",
   "tags": ["template", "mcp"],
   "permissions": ["process.exec"],
   "mcp": {
